@@ -7,7 +7,7 @@
     <PackageId>MP.DxpContentTransfer</PackageId>
     <Version>1.1.0</Version>
     <Authors>Matt Pallatt</Authors>
-    <Description>An Optimizely CMS 12 gadget that lets editors push content between DXP environments directly from the editor sidebar, with no developer involvement required.</Description>
+    <Description>An Optimizely CMS 12 gadget that lets editors push pages, blocks and media between DXP environments directly from the editor sidebar, with no developer involvement required. Target environments are configured per site, and editors can choose where content lands on the target. Requires .NET 10.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <ProjectUrl>https://github.com/mattpallatt/MP.DxpContentTransfer</ProjectUrl>
     <RepositoryUrl>https://github.com/mattpallatt/MP.DxpContentTransfer</RepositoryUrl>

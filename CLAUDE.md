@@ -6,7 +6,8 @@ Guidance for working in this repo. Keep it current when architecture or conventi
 
 An Optimizely CMS 12 add-in (NuGet package `MP.DxpContentTransfer`) that gives editors a
 sidebar gadget to push content — pages, blocks, media, inline images, references — between DXP
-environments (Integration / Preproduction / Production) over the Optimizely REST APIs. There is
+environments over the Optimizely REST APIs. Targets are a list configured per site (any names,
+any number); see "Source and targets" below. There is
 no host application in this repo; it builds to a class library that a CMS site consumes.
 
 ## Build & restore
@@ -78,9 +79,11 @@ so the running build can be confirmed from the logs; keep it in sync with the pa
   `Task.Run`, returns a jobId), `progress/{jobId}`, `result/{jobId}`, and `destination-tree/root`
   (the "Place Under" picker; see below). Job state is an in-memory
   `ConcurrentDictionary` — **it does not survive an app-pool recycle**; that's a known tradeoff.
-- `Controllers/DxpSettingsController` + `Views/DxpSettings` — admin page for per-environment
-  credentials (admin roles only). Also exposes `Admin/TestConnection` (AJAX), backed by
-  `EnvironmentHealthService`, for the per-environment "Test connection" button. Reached via the admin
+- `Controllers/DxpSettingsController` + `Views/DxpSettings` — admin page for the source credentials and
+  the targets list (admin roles only). `Index.cshtml` (CMS 12 iframe) and `Index13.cshtml` (CMS 13) both
+  render the shared `_SettingsForm.cshtml`, with one `_TargetRow.cshtml` per target (rows are added/removed
+  client-side). Also exposes `Admin/TestConnection` (AJAX), backed by `EnvironmentHealthService`, for the
+  per-environment "Test connection" button. Reached via the admin
   tools menu: `Controllers/DxpClientResourceController` serves `AdminInit.js`, which
   `Middleware/DxpAdminScriptMiddleware` (using `HtmlBodyInjector`, auto-registered via `IStartupFilter`)
   injects into admin pages to overlay the settings iframe on the SPA's hash route.
@@ -120,6 +123,33 @@ so the running build can be confirmed from the logs; keep it in sync with the pa
 - `Services/ContentReferenceParser` — shared `"123_456"`/`"123:eng"` → `ContentReference` parsing.
 - `Models/DxpTransferSettings` — DDS-backed: one **source** (this site; credentials stored, base URL detected from the request) + a dynamic **targets** list (JSON string `TargetsJson`; legacy flat Integration/Preproduction/Production/Uat fields are read only to migrate, cleared on next save).
   Registered via `Extensions/ServiceCollectionExtensions.AddDxpContentTransfer()`.
+
+## Source and targets (dynamic targeting, 1.0.0+)
+
+- **Source** is the site the gadget runs on. Only its client key/secret are stored (`SourceClientKey`/
+  `SourceClientSecret`); its base URL is **not stored**, it comes from the current request
+  (`RequestBaseUrl()`: `Request.Scheme` + `Request.Host`) via `settings.GetSource(baseUrl)`. The API
+  controller captures it on the HTTP thread and passes it into `TransferAsync(... sourceBaseUrl ...)`,
+  because the background `Task.Run` has no `HttpContext`. Since it's built from the request, it depends on
+  the host honouring forwarded headers behind DXP's CDN.
+- **Targets** are a `List<DxpEnvironmentConfig>` (`Name`, `BaseUrl`, `ClientKey`, `ClientSecret`) stored as
+  one JSON string, `TargetsJson`, because DDS doesn't store nested lists reliably. `settings.Targets` is a
+  computed, cached getter (no setter, so DDS skips it); write with `SetTargets(...)`.
+- **The target's `Name` is the key.** The gadget's `dxp-target` select posts the name, and every server path
+  (pre-check, transfer, destination tree) resolves it with `settings.FindTarget(name)`, case-insensitive.
+  Save rejects blank and duplicate names. Don't reintroduce a fixed-name switch (the old
+  `ResolveEnvironment`); it was removed.
+- The gadget lists only configured targets whose host **isn't** the current site (`SameHost`), so you can't
+  transfer to yourself, and it counts as configured only when the source is configured and there's at least
+  one configured target.
+- **Secrets are never sent back to the browser.** A blank secret on save keeps the saved one (`KeepIfBlank`),
+  but only if the client key is unchanged. `TestConnection` tests what's in the form, and uses the saved
+  secret for a blank field only when base URL and client key both match the saved entry, so a saved secret
+  can never be sent to a URL the admin has just typed in. Keep that check.
+- **Legacy migration.** The old flat `Integration*`/`Preproduction*`/`Production*`/`Uat*` fields stay on the
+  DDS class only so existing settings load: with no `TargetsJson` they appear as targets, and a legacy
+  entry matching the current host stands in as the source. The first save through the settings page calls
+  `ClearLegacy()`. Don't delete those properties until upgrades from 0.x no longer matter.
 
 ## Conventions & gotchas
 
