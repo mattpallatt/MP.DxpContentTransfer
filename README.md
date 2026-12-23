@@ -72,8 +72,11 @@ Use **Test connection** to check each environment before saving. Saved secrets a
 3.  Click **Test connection** for each environment, then **Save Settings**.
 
 ### Permissions
-*   **Admins:** Required to access the configuration page (`CmsAdmins` or `WebAdmins`).
-*   **Editors:** Any authenticated CMS user can use the transfer gadget.
+
+| Action | Required role |
+|---|---|
+| Use the transfer gadget | Any authenticated CMS user |
+| Open the settings page | `CmsAdmins`, `Administrators` or `WebAdmins` |
 
 ---
 
@@ -90,19 +93,16 @@ While the tool is easy to use, it performs complex operations under the hood to 
 
 ## Known Limitations
 
-*   **Unpublished Content:** Only published pages can be the "root" of a transfer.
-*   **Content Types:** The target environment must have the same page and block types deployed (via code) as the source, or the transfer will fail.
-*   **Sort Order:** While the tool tries to maintain order by transferring items sequentially, the Optimizely API does not allow for explicit "Sort Index" setting.
+*   **Unpublished content:** Only published pages can be the root of a transfer, and unpublished children are skipped. Choose **Draft** if you want the transferred content to arrive as a draft on the target.
+*   **Content types:** Every page and block type used by the transferred content must be deployed (via code) on the target environment. If one is missing, the Content Management API rejects the write with a 400 error.
+*   **Sort order:** The Content Management API has no way to set a sort index. The tool keeps the order of child pages by creating them in sequence, but cannot set it explicitly.
+*   **Placeholders:** When a required property points at content that hasn't been transferred yet, the tool fills it with a placeholder so the transfer can finish. Editors should review placeholder content afterwards.
 
 ---
 
 ## Logging
 
-Detailed logs are available for troubleshooting, recording every decision made during a transfer. Set the `DxpContentTransfer.Services` namespace to `Debug` in your `appsettings.json` to see the full audit trail.
-
----
-
-*Developed for the Optimizely DXP Community.*
+Detailed logs are available for troubleshooting, recording every decision made during a transfer.
 
 | Logger | What it logs |
 |---|---|
@@ -110,7 +110,7 @@ Detailed logs are available for troubleshooting, recording every decision made d
 | `DxpContentTransfer.Services.ContentTransferService` | Transfer decisions, dependency resolution, deferred patches, placeholders |
 | `DxpContentTransfer.Services.EnvironmentTokenService` | Token acquisition (the client secret is redacted) |
 
-Full request/response bodies are emitted whenever `DEBUG` is enabled for these loggers — there is no separate toggle. Enable it via your logging configuration, e.g. in `appsettings.json`:
+Warnings, such as a destination tree that couldn't be loaded, are always logged. Full request and response bodies are logged when `Debug` is enabled for these loggers; there is no separate setting. For example, in `appsettings.json`:
 
 ```json
 {
@@ -122,22 +122,8 @@ Full request/response bodies are emitted whenever `DEBUG` is enabled for these l
 }
 ```
 
-Log file location (log4net rolling file): `App_Data/Logs/gadgetworkbench.log`
+The package doesn't set up its own log file; entries go wherever the host site's logging configuration writes them.
 
 ---
 
-## Permissions
-
-| Action | Required role |
-|---|---|
-| Use the transfer gadget | Any authenticated CMS user |
-| Access the settings admin page | `CmsAdmins`, `Administrators`, or `WebAdmins` |
-
----
-
-## Known limitations
-
-- **Sort index** — the Optimizely Content Management API does not accept `sortIndex` in PUT requests. Sort order is preserved by transfer sequence on manual-ordering parents, but cannot be set explicitly via the API.
-- **Required properties with missing references** — the gadget handles these automatically with placeholders, but placeholder content will need reviewing by editors after transfer.
-- **Unpublished content** — unpublished pages cannot be selected as the transfer root, and unpublished children are skipped. Use "Transfer as draft" on the target if you want transferred content to be a draft there.
-- **Content type registration** — all content types used by transferred pages must be registered (deployed) on the target environment; otherwise the CMA PUT will return a 400 error.
+*Developed for the Optimizely DXP Community.*
