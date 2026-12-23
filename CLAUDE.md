@@ -47,7 +47,7 @@ site must expose both, with OAuth. Missing pieces seen in the wild:
   Without it, `/api/episerver/v3.0/contentmanagement/{guid}` 404s and every source read fails.
 - `EPiServer.ContentDeliveryApi.Cms` + `services.AddContentDeliveryApi()`.
 - `services.AddOpenIDConnect<TUser>(...)` with an application that has the `epi_content_management`
-  scope (the gadget authenticates with `client_credentials`).
+  and `epi_content_delivery` scopes (the gadget authenticates with `client_credentials`).
 - **`app.UseCors()` between `app.UseRouting()` and `app.UseEndpoints()`.** The OpenIDConnect token
   endpoint carries CORS metadata; without the middleware every `/connect/token` request 500s with
   "contains CORS metadata, but a middleware was not found that supports CORS".
@@ -103,8 +103,8 @@ so the running build can be confirmed from the logs; keep it in sync with the pa
   until expiry minus 30s.
 - `Services/DxpSettingsService` — loads/saves settings to the Optimizely Dynamic Data Store (DDS).
 - `Services/ContentReferenceParser` — shared `"123_456"`/`"123:eng"` → `ContentReference` parsing.
-- `Models/DxpTransferSettings` — DDS-backed flat strings + cached per-environment config objects +
-  `DetectByHost`. Registered via `Extensions/ServiceCollectionExtensions.AddDxpContentTransfer()`.
+- `Models/DxpTransferSettings` — DDS-backed: one **source** (this site; credentials stored, base URL detected from the request) + a dynamic **targets** list (JSON string `TargetsJson`; legacy flat Integration/Preproduction/Production/Uat fields are read only to migrate, cleared on next save).
+  Registered via `Extensions/ServiceCollectionExtensions.AddDxpContentTransfer()`.
 
 ## Conventions & gotchas
 

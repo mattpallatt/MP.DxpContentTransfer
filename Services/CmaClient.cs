@@ -12,6 +12,8 @@ namespace DxpContentTransfer.Services;
 // boilerplate; it now lives here once.
 public sealed class CmaClient
 {
+    private const string JsonMediaType = "application/json";
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<CmaClient> _logger;
 
@@ -26,10 +28,10 @@ public sealed class CmaClient
     public HttpClient CreateClient() => _httpClientFactory.CreateClient();
 
     public static string ManagementUrl(string baseUrl, Guid guid) =>
-        $"{baseUrl.TrimEnd('/')}/api/episerver/v3.0/contentmanagement/{guid}";
+        $"{baseUrl.TrimEnd('/')}/api/episerver/v3.0/contentmanagement/{guid}/";
 
     public static string DeliveryUrl(string baseUrl, Guid guid) =>
-        $"{baseUrl.TrimEnd('/')}/api/episerver/v3.0/content/{guid}";
+        $"{baseUrl.TrimEnd('/')}/api/episerver/v3.0/content/{guid}/";
 
     public static string DeliveryByUrl(string baseUrl, string contentUrl) =>
         $"{baseUrl.TrimEnd('/')}/api/episerver/v3.0/content/?contentURL={Uri.EscapeDataString(contentUrl)}";
@@ -45,11 +47,11 @@ public sealed class CmaClient
 
     // GET the CDV representation of a content item by GUID (returns clean canonical urls).
     public Task<CmaResponse> GetDeliveryAsync(string baseUrl, string token, Guid guid, string purpose) =>
-        SendAsync(HttpMethod.Get, DeliveryUrl(baseUrl, guid), token, purpose, accept: "application/json");
+        SendAsync(HttpMethod.Get, DeliveryUrl(baseUrl, guid), token, purpose, accept: JsonMediaType);
 
     // GET a content item by its relative URL via the CDV endpoint.
     public Task<CmaResponse> GetByUrlAsync(string baseUrl, string token, string contentUrl, string purpose) =>
-        SendAsync(HttpMethod.Get, DeliveryByUrl(baseUrl, contentUrl), token, purpose, accept: "application/json");
+        SendAsync(HttpMethod.Get, DeliveryByUrl(baseUrl, contentUrl), token, purpose, accept: JsonMediaType);
 
     // GET the children of a content item via CDV, for the destination-tree picker. Pass `language`
     // to get each child's name in a specific locale directly (no separate lookup needed, unlike the
@@ -64,7 +66,7 @@ public sealed class CmaClient
     // PUT a JSON body to the CMA management endpoint for a GUID.
     public Task<CmaResponse> PutManagementAsync(string baseUrl, string token, Guid guid, string json, string purpose) =>
         SendAsync(HttpMethod.Put, ManagementUrl(baseUrl, guid), token, purpose,
-            content: new StringContent(json, Encoding.UTF8, "application/json"), requestBody: json);
+            content: new StringContent(json, Encoding.UTF8, JsonMediaType), requestBody: json);
 
     // DELETE a content item by GUID.
     public Task<CmaResponse> DeleteManagementAsync(string baseUrl, string token, Guid guid, string purpose) =>
@@ -81,7 +83,7 @@ public sealed class CmaClient
         using var request = new HttpRequestMessage(HttpMethod.Put, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var multipart = new MultipartFormDataContent();
-        multipart.Add(new StringContent(json, Encoding.UTF8, "application/json"), "content");
+        multipart.Add(new StringContent(json, Encoding.UTF8, JsonMediaType), "content");
         var filePart = new ByteArrayContent(bytes);
         filePart.Headers.ContentType = new MediaTypeHeaderValue(mimeType);
         multipart.Add(filePart, "file", fileName);

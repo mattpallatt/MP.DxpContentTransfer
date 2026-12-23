@@ -14,13 +14,13 @@ internal static class JsonVisitors
         if (node is JsonObject obj)
         {
             onObject(obj);
-            foreach (var child in obj.Select(kvp => kvp.Value).ToList())
-                if (child != null) WalkJsonObjects(child, onObject);
+            foreach (var child in obj.Select(kvp => kvp.Value).Where(v => v != null).ToList())
+                WalkJsonObjects(child, onObject);
         }
         else if (node is JsonArray arr)
         {
-            foreach (var item in arr)
-                if (item != null) WalkJsonObjects(item, onObject);
+            foreach (var item in arr.Where(i => i != null))
+                WalkJsonObjects(item, onObject);
         }
     }
 

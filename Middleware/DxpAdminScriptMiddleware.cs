@@ -22,7 +22,14 @@ public class DxpAdminScriptMiddleware(RequestDelegate next)
             return;
         }
 
-        await HtmlBodyInjector.InjectBeforeBodyCloseAsync(context, next, ScriptTag);
+        try
+        {
+            await HtmlBodyInjector.InjectBeforeBodyCloseAsync(context, next, ScriptTag);
+        }
+        // The browser dropped the request (refresh, navigation, closed tab); nobody is left to receive the response.
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+        }
     }
 
     private static bool IsAdminPageRequest(HttpContext context)

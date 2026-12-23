@@ -7,6 +7,9 @@ namespace DxpContentTransfer.Tests;
 
 public class XhtmlHelperTests
 {
+    private static readonly string[] ImageAndLinkUrls = ["/a.jpg", "/b.mp4"];
+    private static readonly string[] SingleQuotedUrl = ["/single.jpg"];
+
     // ── NormalizeInlineImagePath ───────────────────────────────────────────────
     [Theory]
     [InlineData("/EPiServer/CMS/Content/globalassets/en/foo/bar.jpg,,105?epieditmode=false", "/globalassets/en/foo/bar.jpg")]
@@ -80,7 +83,7 @@ public class XhtmlHelperTests
     public void ExtractXhtmlImageUrls_collects_both_img_src_and_a_href()
     {
         var json = Xhtml("<p><img src=\"/a.jpg\" /><a href=\"/b.mp4\">link</a></p>");
-        Assert.Equal(new[] { "/a.jpg", "/b.mp4" }, XhtmlProcessor.ExtractXhtmlImageUrls(json));
+        Assert.Equal(ImageAndLinkUrls, XhtmlProcessor.ExtractXhtmlImageUrls(json));
     }
 
     [Fact]
@@ -154,7 +157,7 @@ public class XhtmlHelperTests
     public void ExtractXhtmlImageUrls_handles_single_quoted_src()
     {
         var json = Xhtml("<img src='/single.jpg'>");
-        Assert.Equal(new[] { "/single.jpg" }, XhtmlProcessor.ExtractXhtmlImageUrls(json));
+        Assert.Equal(SingleQuotedUrl, XhtmlProcessor.ExtractXhtmlImageUrls(json));
     }
 
     // ── helpers ────────────────────────────────────────────────────────────────

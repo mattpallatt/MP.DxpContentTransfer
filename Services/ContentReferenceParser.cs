@@ -12,8 +12,9 @@ public static class ContentReferenceParser
         if (string.IsNullOrWhiteSpace(id))
             return ContentReference.EmptyReference;
 
-        var parts = id.Split('_', ':');
-        return int.TryParse(parts[0], out var contentId)
+        var separatorIndex = id.IndexOfAny(['_', ':']);
+        var head = separatorIndex < 0 ? id : id[..separatorIndex];
+        return int.TryParse(head, out var contentId)
             ? new ContentReference(contentId)
             : ContentReference.EmptyReference;
     }

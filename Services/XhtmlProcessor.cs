@@ -12,6 +12,9 @@ namespace DxpContentTransfer.Services;
 // engine in ContentTransferService drives these; the resolution/upload of what they surface stays there.
 internal static class XhtmlProcessor
 {
+    private const string ValueKey = "value";
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+
     // Extracts all inline-asset URLs (img src + a href) from PropertyXhtmlString fields in a document.
     internal static List<string> ExtractXhtmlImageUrls(string json)
     {
@@ -21,7 +24,10 @@ internal static class XhtmlProcessor
             using var doc = JsonDocument.Parse(json);
             CollectXhtmlUrls(doc.RootElement, urls);
         }
-        catch { }
+        catch
+        {
+            // malformed JSON: no inline URLs to extract
+        }
         return urls;
     }
 
@@ -30,7 +36,7 @@ internal static class XhtmlProcessor
         {
             if (obj.TryGetProperty("propertyDataType", out var pdt) &&
                 pdt.GetString() == "PropertyXhtmlString" &&
-                obj.TryGetProperty("value", out var val) &&
+                obj.TryGetProperty(ValueKey, out var val) &&
                 val.ValueKind == JsonValueKind.String)
                 CollectAssetUrls(val.GetString() ?? "", urls);
         });
@@ -68,12 +74,15 @@ internal static class XhtmlProcessor
             {
                 if (obj.TryGetProperty("propertyDataType", out var pdt) &&
                     pdt.GetString() == "PropertyXhtmlString" &&
-                    obj.TryGetProperty("value", out var val) &&
+                    obj.TryGetProperty(ValueKey, out var val) &&
                     val.ValueKind == JsonValueKind.String)
                     list.AddRange(ParseContentFragments(val.GetString()));
             });
         }
-        catch { }
+        catch
+        {
+            // malformed JSON or XHTML: return what was collected
+        }
         return list;
     }
 
@@ -119,7 +128,10 @@ internal static class XhtmlProcessor
             var origin = new Uri(sourceBaseUrl).GetLeftPart(UriPartial.Authority);
             RewriteXhtmlNodes(node, origin, xhtmlUrlMap, contentIdMap, blockIdMap);
         }
-        catch { }
+        catch
+        {
+            // rewrite is best effort: fall back to the unmodified JSON
+        }
         return node.ToJsonString();
     }
 
@@ -129,31 +141,41 @@ internal static class XhtmlProcessor
         WalkJsonObjects(node, obj =>
         {
             if (obj["propertyDataType"]?.GetValue<string>() != "PropertyXhtmlString" ||
-                obj["value"] is not JsonValue val)
+                obj[ValueKey] is not JsonValue val)
                 return;
             try
             {
-                var html = val.GetValue<string>() ?? "";
-                if (html.Contains(origin, StringComparison.OrdinalIgnoreCase))
-                    html = html.Replace(origin, "", StringComparison.OrdinalIgnoreCase);
-                if (xhtmlUrlMap != null)
-                    foreach (var (src, tgt) in xhtmlUrlMap)
-                        if (!string.IsNullOrEmpty(src) && !string.IsNullOrEmpty(tgt))
-                            html = html.Replace(src, tgt, StringComparison.OrdinalIgnoreCase);
-                // Remap the environment-specific ",,{id}" content id embedded in editor media URLs.
-                // Bounded by a non-digit lookahead so ",,105" never matches inside ",,1050".
-                if (contentIdMap != null)
-                    foreach (var (sourceId, targetId) in contentIdMap)
-                        html = Regex.Replace(html, $",,{sourceId}(?=\\D|$)", $",,{targetId}");
-                // Remap the environment-specific integer id on inline content-block fragments. The
-                // closing quote delimits the value, so data-contentlink="118" never matches "1180".
-                if (blockIdMap != null)
-                    foreach (var (sourceId, targetId) in blockIdMap)
-                        html = html.Replace($"data-contentlink=\"{sourceId}\"", $"data-contentlink=\"{targetId}\"");
-                obj["value"] = html;
+                var html = ApplyXhtmlRewrites(val.GetValue<string>() ?? "", origin, xhtmlUrlMap, contentIdMap, blockIdMap);
+                obj[ValueKey] = html;
             }
-            catch { }
+            catch
+            {
+                // malformed XHTML value: leave it unchanged
+            }
         });
+
+    private static string ApplyXhtmlRewrites(string html, string origin,
+        Dictionary<string, string> xhtmlUrlMap, Dictionary<int, int> contentIdMap,
+        Dictionary<int, int> blockIdMap)
+    {
+        if (html.Contains(origin, StringComparison.OrdinalIgnoreCase))
+            html = html.Replace(origin, "", StringComparison.OrdinalIgnoreCase);
+        if (xhtmlUrlMap != null)
+            foreach (var (src, tgt) in xhtmlUrlMap)
+                if (!string.IsNullOrEmpty(src) && !string.IsNullOrEmpty(tgt))
+                    html = html.Replace(src, tgt, StringComparison.OrdinalIgnoreCase);
+        // Remap the environment-specific ",,{id}" content id embedded in editor media URLs.
+        // Bounded by a non-digit lookahead so ",,105" never matches inside ",,1050".
+        if (contentIdMap != null)
+            foreach (var (sourceId, targetId) in contentIdMap)
+                html = Regex.Replace(html, $",,{sourceId}(?=\\D|$)", $",,{targetId}", RegexOptions.None, RegexTimeout);
+        // Remap the environment-specific integer id on inline content-block fragments. The
+        // closing quote delimits the value, so data-contentlink="118" never matches "1180".
+        if (blockIdMap != null)
+            foreach (var (sourceId, targetId) in blockIdMap)
+                html = html.Replace($"data-contentlink=\"{sourceId}\"", $"data-contentlink=\"{targetId}\"");
+        return html;
+    }
 
     // Converts an absolute URL to its path component, or returns the input unchanged if
     // it is already relative.

@@ -29,16 +29,16 @@ internal static class HtmlBodyInjector
 
         if (!contentType.Contains("text/html", StringComparison.OrdinalIgnoreCase))
         {
-            await buffer.CopyToAsync(originalBody);
+            await buffer.CopyToAsync(originalBody, context.RequestAborted);
             return;
         }
 
-        var html = await new StreamReader(buffer, Encoding.UTF8).ReadToEndAsync();
+        var html = await new StreamReader(buffer, Encoding.UTF8).ReadToEndAsync(context.RequestAborted);
 
         if (html.Contains(scriptTag, StringComparison.OrdinalIgnoreCase))
         {
             buffer.Position = 0;
-            await buffer.CopyToAsync(originalBody);
+            await buffer.CopyToAsync(originalBody, context.RequestAborted);
             return;
         }
 
@@ -48,13 +48,13 @@ internal static class HtmlBodyInjector
         {
             var raw = Encoding.UTF8.GetBytes(html);
             context.Response.ContentLength = raw.Length;
-            await originalBody.WriteAsync(raw);
+            await originalBody.WriteAsync(raw, context.RequestAborted);
             return;
         }
 
         var modified = html[..bodyClose] + scriptTag + html[bodyClose..];
         var bytes = Encoding.UTF8.GetBytes(modified);
         context.Response.ContentLength = bytes.Length;
-        await originalBody.WriteAsync(bytes);
+        await originalBody.WriteAsync(bytes, context.RequestAborted);
     }
 }

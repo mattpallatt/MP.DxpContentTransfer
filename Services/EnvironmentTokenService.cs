@@ -37,10 +37,10 @@ public class EnvironmentTokenService : IEnvironmentTokenService
             ["grant_type"] = "client_credentials",
             ["client_id"] = config.ClientKey,
             ["client_secret"] = config.ClientSecret,
-            ["scope"] = "epi_content_management"
+            ["scope"] = "epi_content_management epi_content_delivery"
         };
 
-        _logger.LogDebug(">>> POST {TokenUrl}\n    Purpose: Acquiring OAuth2 client_credentials token for {Env}\n    Content-Type: application/x-www-form-urlencoded\n    grant_type=client_credentials&client_id={ClientId}&client_secret=[redacted]&scope=epi_content_management",
+        _logger.LogDebug(">>> POST {TokenUrl}\n    Purpose: Acquiring OAuth2 client_credentials token for {Env}\n    Content-Type: application/x-www-form-urlencoded\n    grant_type=client_credentials&client_id={ClientId}&client_secret=[redacted]&scope=epi_content_management epi_content_delivery",
             tokenUrl, config.Name, config.ClientKey);
 
         var response = await client.PostAsync(tokenUrl, new FormUrlEncodedContent(form));
@@ -82,7 +82,7 @@ public class EnvironmentTokenService : IEnvironmentTokenService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug("Userinfo call failed for {Env}: {Error}", config.Name, ex.Message);
+            _logger.LogDebug(ex, "Userinfo call failed for {Env}", config.Name);
         }
     }
 }

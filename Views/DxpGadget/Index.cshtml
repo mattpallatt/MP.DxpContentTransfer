@@ -3,9 +3,10 @@
     Layout = null;
 }
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="utf-8" />
+    <title>DXP Content Transfer</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" />
     <style>
@@ -42,8 +43,9 @@
             width: 15px; height: 15px; border-radius: 50%; border: 1px solid #999;
             color: #777; font-size: 11px; font-weight: 600; line-height: 1;
             cursor: help; flex-shrink: 0;
+            padding: 0; background: none; font-family: inherit;
         }
-        .help:hover, .help:focus { border-color: #2973c3; color: #2973c3; outline: none; }
+        .help:hover, .help:focus { background: none; border-color: #2973c3; color: #2973c3; outline: none; }
         .help-bubble {
             display: none; position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0;
             background: #333; color: #fff; font-size: 12px; font-weight: 400; line-height: 1.45;
@@ -225,9 +227,9 @@ else
         <div class="field-row">
             <label class="field-label" for="dxp-target">Destination<br />Environment</label>
             <select id="dxp-target">
-            @foreach (var env in Model.AvailableTargets)
+            @foreach (var envName in Model.AvailableTargets.Select(e => e.Name))
             {
-                <option value="@env.Name">@env.Name</option>
+                <option value="@envName">@envName</option>
             }
             </select>
         </div>
@@ -254,7 +256,7 @@ else
         @if (Model.AvailableLanguages != null && Model.AvailableLanguages.Count >= 2)
         {
             <div id="dxp-lang-row" class="field-row">
-                <label class="field-label">Languages</label>
+                <label class="field-label" for="dxp-lang-toggle">Languages</label>
                 <div class="lang-multiselect">
                     <button type="button" class="lang-toggle" id="dxp-lang-toggle" onclick="dxpTransfer.toggleLangMenu()">
                         <span id="dxp-lang-text">All Languages</span>
@@ -299,17 +301,17 @@ else
         <div class="checkbox-row">
             <input type="checkbox" id="dxp-children" />
             <label for="dxp-children">Include Child Pages</label>
-            <span class="help" tabindex="0">?
+            <button type="button" class="help">?
                 <span class="help-bubble">When checked, all pages nested beneath this page will also be transferred. Leave unchecked to transfer only this page with related blocks and assets.</span>
-            </span>
+            </button>
         </div>
 
         <div class="checkbox-row">
             <input type="checkbox" id="dxp-overwrite" />
             <label for="dxp-overwrite">Overwrite Matched Pages</label>
-            <span class="help" tabindex="0">?
+            <button type="button" class="help">?
                 <span class="help-bubble">When checked, any page in the destination environment with a matching URL will be replaced. Leave unchecked to create a new version of the page with associated blocks and assets.</span>
-            </span>
+            </button>
         </div>
 
         <button id="dxp-check-btn" onclick="dxpTransfer.check()">Check Transfer Plan</button>
@@ -337,7 +339,7 @@ else
 
 <script>
 var dxpTransfer = (function () {
-    var contentId = '@Html.Raw(Model.ContentId)';
+    var contentId = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ContentId ?? string.Empty));
     var currentEnv = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.CurrentEnvironmentName));
     var plan = null;
     var pollTimer = null;

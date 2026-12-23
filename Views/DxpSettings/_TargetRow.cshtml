@@ -1,0 +1,26 @@
+@model DxpContentTransfer.Models.TargetEditModel
+@* Input names are assigned by renumber() in _SettingsForm.cshtml so removed rows never leave index gaps. *@
+<fieldset class="target-row">
+    <legend>Target environment</legend>
+    <div class="field">
+        <label>Name</label>
+        <input type="text" data-f="Name" value="@Model?.Name" placeholder="e.g. Integration, Preproduction, Production, UAT" autocomplete="off" />
+    </div>
+    <div class="field">
+        <label>Base URL</label>
+        <input type="url" data-f="BaseUrl" value="@Model?.BaseUrl" placeholder="https://www.example.com" />
+    </div>
+    <div class="field">
+        <label>Client Key (client_id)</label>
+        <input type="text" data-f="ClientKey" value="@Model?.ClientKey" placeholder="client_id" autocomplete="off" />
+    </div>
+    <div class="field">
+        <label>Client Secret</label>
+        <input type="password" data-f="ClientSecret" value="" autocomplete="new-password" data-saved="@(Model?.HasSecret == true ? "1" : "0")" placeholder="@(Model?.HasSecret == true ? "Saved. Leave blank to keep" : "")" />
+    </div>
+    <div class="field-test">
+        <button type="button" class="btn-test">Test connection</button>
+        <button type="button" class="btn-test btn-remove">Remove</button>
+        <span class="test-result" aria-live="polite"></span>
+    </div>
+</fieldset>

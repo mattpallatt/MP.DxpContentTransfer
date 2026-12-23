@@ -8,10 +8,11 @@ namespace DxpContentTransfer.Controllers;
 // admin page. Served from a controller (rather than a packaged static asset) so the class library
 // is self-contained — there is no host-side ClientResources folder to deploy.
 [AllowAnonymous]
+[Route("EPiServer/DxpContentTransfer/ClientResources")]
 public class DxpClientResourceController : Controller
 {
     [HttpGet]
-    [Route("~/EPiServer/DxpContentTransfer/ClientResources/Scripts/AdminInit.js")]
+    [Route("Scripts/AdminInit.js")]
     [ResponseCache(Duration = 300)]
     public IActionResult AdminInit() =>
         Content(AdminInitScript, "application/javascript; charset=utf-8");

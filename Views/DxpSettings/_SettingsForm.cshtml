@@ -1,0 +1,131 @@
+@model DxpContentTransfer.Models.SettingsViewModel
+<form method="post" action="/EPiServer/DxpContentTransfer/Admin/Settings" id="dxp-settings-form">
+    @Html.AntiForgeryToken()
+
+    <fieldset>
+        <legend>Source (this environment: @Model.SourceName)</legend>
+        <div class="field">
+            <label for="SourceBaseUrl">Base URL (detected from this site)</label>
+            <input type="url" id="SourceBaseUrl" value="@Model.SourceBaseUrl" readonly />
+        </div>
+        <div class="field">
+            <label for="SourceClientKey">Client Key (client_id)</label>
+            <input type="text" id="SourceClientKey" name="SourceClientKey"
+                   value="@Model.SourceClientKey" placeholder="client_id" autocomplete="off" />
+        </div>
+        <div class="field">
+            <label for="SourceClientSecret">Client Secret</label>
+            <input type="password" id="SourceClientSecret" name="SourceClientSecret"
+                   value="" autocomplete="new-password" data-saved="@(Model.SourceHasSecret ? "1" : "0")" placeholder="@(Model.SourceHasSecret ? "Saved. Leave blank to keep" : "")" />
+        </div>
+        <div class="field-test">
+            <button type="button" class="btn-test" id="source-test">Test connection</button>
+            <span class="test-result" id="source-result" aria-live="polite"></span>
+        </div>
+    </fieldset>
+
+    <div id="targets">
+        @foreach (var target in Model.Targets)
+        {
+            @await Html.PartialAsync("~/Views/DxpSettings/_TargetRow.cshtml", target)
+        }
+    </div>
+
+    <div class="field-test">
+        <button type="button" class="btn-test" id="add-target">+ Add target environment</button>
+    </div>
+
+    <div class="actions">
+        <button type="submit" class="btn-save">Save Settings</button>
+    </div>
+
+    <template id="target-template">
+        @await Html.PartialAsync("~/Views/DxpSettings/_TargetRow.cshtml", new DxpContentTransfer.Models.TargetEditModel())
+    </template>
+</form>
+
+<script>
+    (function () {
+        var form = document.getElementById('dxp-settings-form');
+        var targets = document.getElementById('targets');
+
+        function token() {
+            var el = document.querySelector('input[name="__RequestVerificationToken"]');
+            return el ? el.value : '';
+        }
+
+        function field(row, name) {
+            var el = row.querySelector('[data-f="' + name + '"]');
+            return el ? el.value.trim() : '';
+        }
+
+        // Rows are added/removed client-side, so assign indexed names just before posting (no gaps for the binder).
+        function renumber() {
+            targets.querySelectorAll('.target-row').forEach(function (row, i) {
+                row.querySelectorAll('[data-f]').forEach(function (el) {
+                    el.name = 'Targets[' + i + '].' + el.getAttribute('data-f');
+                });
+            });
+        }
+
+        function runTest(env, baseUrl, clientKey, clientSecret, hasSaved, button, result) {
+            if (!baseUrl || !clientKey || (!clientSecret && !hasSaved)) {
+                result.className = 'test-result fail';
+                result.textContent = 'Enter Base URL, Client Key and Client Secret first.';
+                return;
+            }
+
+            button.disabled = true;
+            result.className = 'test-result pending';
+            result.textContent = 'Testing…';
+
+            var body = new URLSearchParams();
+            body.append('environment', env);
+            body.append('baseUrl', baseUrl);
+            body.append('clientKey', clientKey);
+            body.append('clientSecret', clientSecret);
+            body.append('__RequestVerificationToken', token());
+
+            fetch('/EPiServer/DxpContentTransfer/Admin/TestConnection', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body.toString()
+            })
+            .then(function (r) {
+                if (!r.ok) throw new Error('Request failed (' + r.status + ')');
+                return r.json();
+            })
+            .then(function (data) {
+                result.className = 'test-result ' + (data.ok ? 'ok' : 'fail');
+                result.textContent = (data.ok ? '✓ ' : '✗ ') + data.message;
+            })
+            .catch(function (err) {
+                result.className = 'test-result fail';
+                result.textContent = '✗ Could not run the test: ' + err.message;
+            })
+            .finally(function () { button.disabled = false; });
+        }
+
+        document.getElementById('source-test').addEventListener('click', function () {
+            var v = function (id) { return document.getElementById(id).value.trim(); };
+            var secretEl = document.getElementById("SourceClientSecret");
+            runTest("Source", v("SourceBaseUrl"), v("SourceClientKey"), v("SourceClientSecret"), secretEl.dataset.saved === "1",
+                this, document.getElementById('source-result'));
+        });
+
+        document.getElementById('add-target').addEventListener('click', function () {
+            targets.appendChild(document.getElementById('target-template').content.cloneNode(true));
+        });
+
+        // Delegated so rows added later work too.
+        targets.addEventListener('click', function (e) {
+            var row = e.target.closest('.target-row');
+            if (!row || !e.target.classList.contains('btn-test')) return;
+            if (e.target.classList.contains('btn-remove')) { row.remove(); return; }
+            runTest(field(row, 'Name') || 'Target', field(row, 'BaseUrl'), field(row, 'ClientKey'),
+                field(row, "ClientSecret"), row.querySelector("[data-f=ClientSecret]").dataset.saved === "1", e.target, row.querySelector('.test-result'));
+        });
+
+        form.addEventListener('submit', renumber);
+    })();
+</script>

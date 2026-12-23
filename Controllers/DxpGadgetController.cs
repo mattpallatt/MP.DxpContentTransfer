@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace DxpContentTransfer.Controllers;
 
 [Authorize]
+[Route("dxp-content-transfer")]
 [IFrameComponent(
     Url = "/dxp-content-transfer/gadget",
     Title = "DXP Content Transfer",
@@ -34,19 +35,17 @@ public class DxpGadgetController : Controller
     }
 
     [HttpGet]
-    [Route("~/dxp-content-transfer/gadget")]
-    public IActionResult Index()
+    [Route("gadget")]
+    public IActionResult Index([FromQuery(Name = "id")] string contentId)
     {
-        var contentId = Request.Query["id"].ToString();
         var settings = _settingsService.Get();
         var currentHost = _httpContextAccessor.HttpContext?.Request.Host.Host ?? string.Empty;
-        var currentConfig = settings.DetectByHost(currentHost);
-        var currentEnv = currentConfig?.Name;
+        var currentEnv = string.IsNullOrEmpty(currentHost) ? null : currentHost;
 
         var (contentName, isPage, isPublished, languages) = ResolveContentInfo(contentId);
 
-        var availableTargets = settings.AllEnvironments
-            .Where(e => e.IsConfigured && !string.Equals(e.Name, currentEnv, StringComparison.OrdinalIgnoreCase))
+        var availableTargets = settings.Targets
+            .Where(e => e.IsConfigured && !DxpTransferSettings.SameHost(e.BaseUrl, currentHost))
             .ToList();
 
         var model = new GadgetViewModel
@@ -55,13 +54,19 @@ public class DxpGadgetController : Controller
             ContentName = contentName,
             CurrentEnvironmentName = currentEnv ?? "Unknown",
             AvailableTargets = availableTargets,
-            IsSettingsConfigured = settings.AllEnvironments.Any(e => e.IsConfigured),
+            IsSettingsConfigured = settings.GetSource(RequestBaseUrl())?.IsConfigured == true && settings.Targets.Any(e => e.IsConfigured),
             IsPageContent = isPage,
             IsPublished = isPublished,
             AvailableLanguages = languages
         };
 
         return View("~/Views/DxpGadget/Index.cshtml", model);
+    }
+
+    private string RequestBaseUrl()
+    {
+        var req = _httpContextAccessor.HttpContext?.Request;
+        return req == null ? string.Empty : $"{req.Scheme}://{req.Host}";
     }
 
     private (string name, bool isPage, bool isPublished, List<LanguageOption> languages) ResolveContentInfo(string contentId)

@@ -2,7 +2,7 @@
 
 **Empower your editors to move content across environments with confidence.**
 
-DXP Content Transfer is a specialized tool for Optimizely CMS 12 that removes the "developer bottleneck" when syncing content between Integration, Preproduction, and Production environments. Editors can now "push" pages, blocks, and media directly from the CMS sidebar without requiring database backups or manual recreation.
+DXP Content Transfer is a specialized tool for Optimizely CMS 12 that removes the "developer bottleneck" when syncing content between environments such as Integration, Preproduction, Production and UAT. Editors can now "push" pages, blocks, and media directly from the CMS sidebar without requiring database backups or manual recreation.
 
 ---
 
@@ -29,8 +29,9 @@ DXP Content Transfer is a specialized tool for Optimizely CMS 12 that removes th
 ## Technical Requirements & Installation
 
 ### Requirements
-*   **Optimizely CMS 12** (.NET 6+)
+*   **Optimizely CMS 12** (.NET 8+)
 *   **Content Management API** and **Content Delivery API** must be enabled on both source and target environments.
+*   An **OpenID Connect client** (`client_credentials`) on each source and target environment, allowed both the `epi_content_management` and `epi_content_delivery` scopes.
 
 ### Installation
 1.  Install the NuGet package: `dotnet add package MP.DxpContentTransfer`
@@ -43,13 +44,26 @@ DXP Content Transfer is a specialized tool for Optimizely CMS 12 that removes th
 
 Once installed, navigate to **Admin › Config › Tool Settings › DXP Content Transfer** to open the settings page.
 
-Enter the base URL and OAuth2 credentials for each environment you want to use as a transfer target:
+The settings page has two parts:
+
+*   **Source:** the environment you are on. Its base URL is detected automatically, so you only enter its client key and secret.
+*   **Targets:** the environments you can transfer to. Click **+ Add target environment** for each one and give it a unique name.
+
+Each target has these fields:
 
 | Field | Description |
 |---|---|
+| Name | The name editors see when choosing a destination, e.g. `Preproduction` |
 | Base URL | The root URL of the environment, e.g. `https://mysite-integration.dxcloud.episerver.net` |
 | Client Key | The OAuth2 `client_id` for that environment |
 | Client Secret | The OAuth2 `client_secret` for that environment |
+
+Use **Test connection** to check each environment before saving. Saved secrets are never shown again; leave the field blank to keep the saved one. If you change a client key, enter its secret again.
+
+### Upgrading to 1.0
+1.  Allow the `epi_content_delivery` scope, as well as `epi_content_management`, on the OpenID Connect client of every source and target environment. Without it, the environment may refuse to issue a token and transfers will fail.
+2.  Open the settings page on each site and check the source credentials and targets. Existing Integration, Preproduction and Production settings are carried over, and are converted to the new format when you save.
+3.  Click **Test connection** for each environment, then **Save Settings**.
 
 ### Permissions
 *   **Admins:** Required to access the configuration page (`CmsAdmins` or `WebAdmins`).

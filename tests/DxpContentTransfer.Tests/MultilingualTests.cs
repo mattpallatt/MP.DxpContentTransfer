@@ -6,6 +6,8 @@ namespace DxpContentTransfer.Tests;
 
 public class MultilingualTests
 {
+    private static readonly string[] EnglishAndSpanish = ["en", "es"];
+
     // A trimmed-down CMA payload for a Spanish ("es") branch of a page that exists in en + es,
     // with one culture-specific property (teaserText) and two culture-invariant ones
     // (hideSiteFooter, pageImage).
@@ -29,7 +31,7 @@ public class MultilingualTests
 
     [Fact]
     public void ExtractExistingLanguages_lists_all_branches_in_order()
-        => Assert.Equal(new[] { "en", "es" }, ContentTransferService.ExtractExistingLanguages(SpanishBranchJson));
+        => Assert.Equal(EnglishAndSpanish, ContentTransferService.ExtractExistingLanguages(SpanishBranchJson));
 
     [Fact]
     public void ExtractMasterLanguage_and_ContentLanguage()
