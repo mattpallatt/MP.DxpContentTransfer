@@ -34,6 +34,9 @@ public sealed class CmaClient
     public static string DeliveryByUrl(string baseUrl, string contentUrl) =>
         $"{baseUrl.TrimEnd('/')}/api/episerver/v3.0/content/?contentURL={Uri.EscapeDataString(contentUrl)}";
 
+    public static string ChildrenUrl(string baseUrl, Guid guid) =>
+        $"{baseUrl.TrimEnd('/')}/api/episerver/v3.0/content/{guid}/children";
+
     // GET the CMA representation of a content item by GUID. Pass `language` (e.g. "es") to read a
     // specific language branch via the Accept-Language header — the CMA returns the master branch
     // when it's omitted.
@@ -47,6 +50,16 @@ public sealed class CmaClient
     // GET a content item by its relative URL via the CDV endpoint.
     public Task<CmaResponse> GetByUrlAsync(string baseUrl, string token, string contentUrl, string purpose) =>
         SendAsync(HttpMethod.Get, DeliveryByUrl(baseUrl, contentUrl), token, purpose, accept: "application/json");
+
+    // GET the children of a content item via CDV, for the destination-tree picker. Pass `language`
+    // to get each child's name in a specific locale directly (no separate lookup needed, unlike the
+    // CMS13 sibling's new-REST-API port, whose children listing carries no name at all).
+    // UNVERIFIED against a live v3 CDV instance — nothing in this codebase called /children before
+    // this feature; v3 mirrors v2's route shape elsewhere in this client (content/{guid},
+    // content/?contentURL=) so this follows the same pattern, but confirm the response shape live
+    // and adjust ContentTransferService's parsing if it differs.
+    public Task<CmaResponse> GetChildrenAsync(string baseUrl, string token, Guid guid, string purpose, string language = null) =>
+        SendAsync(HttpMethod.Get, ChildrenUrl(baseUrl, guid), token, purpose, accept: "application/json", acceptLanguage: language);
 
     // PUT a JSON body to the CMA management endpoint for a GUID.
     public Task<CmaResponse> PutManagementAsync(string baseUrl, string token, Guid guid, string json, string purpose) =>

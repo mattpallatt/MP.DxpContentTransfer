@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
 using DxpContentTransfer.Models;
 using EPiServer;
 using EPiServer.Core;
@@ -33,7 +34,7 @@ public class ContentTransferService : IContentTransferService
 
     // Bumped whenever behaviour changes, and logged at the start of every pre-check/transfer so the
     // running build can be confirmed from the logs. Keep in sync with the package version.
-    private const string BuildMarker = "0.10.0 (transfer-only)";
+    private const string BuildMarker = "1.0.0 (transfer-only)";
 
     public ContentTransferService(
         IDxpSettingsService settingsService,
@@ -59,7 +60,9 @@ public class ContentTransferService : IContentTransferService
         string contentId,
         string targetEnvironmentName,
         bool includeChildren,
-        bool overwriteMatchingIds)
+        bool overwriteMatchingIds,
+        Guid? destinationParentId = null,
+        string destinationParentName = null)
     {
         _logger.LogInformation("DXP Content Transfer pre-check — build {Build}", BuildMarker);
         var settings = _settingsService.Get();
@@ -147,13 +150,20 @@ public class ContentTransferService : IContentTransferService
                 .ToList()
         };
 
-        foreach (var (itemRef, content, directParentSourceGuid, directParentName, ancestorsWithUrls, deps) in itemContexts)
+        for (var idx = 0; idx < itemContexts.Count; idx++)
         {
+            var (itemRef, content, directParentSourceGuid, directParentName, ancestorsWithUrls, deps) = itemContexts[idx];
+            // The "Place Under" override from the destination-tree picker applies only to the
+            // top-level item being transferred (index 0 — CollectItems always returns the requested
+            // root first, then its descendants). Descendants keep resolving their placement via
+            // batchGuidMap against their own direct parent, which already preserves the source
+            // structure underneath wherever the root ends up — no override needed there.
             var item = await BuildPreCheckItemAsync(
                 itemRef, content,
                 directParentSourceGuid, directParentName, ancestorsWithUrls,
                 siteRootGuid, siteRootPath,
-                target, targetToken, overwriteMatchingIds, batchGuidMap, batchForcedNew);
+                target, targetToken, overwriteMatchingIds, batchGuidMap, batchForcedNew,
+                idx == 0 ? destinationParentId : null, idx == 0 ? destinationParentName : null);
 
             item.Dependencies = deps;
             result.Items.Add(item);
@@ -361,7 +371,9 @@ public class ContentTransferService : IContentTransferService
         string targetToken,
         bool overwriteMatchingIds,
         Dictionary<Guid, Guid> batchGuidMap,
-        HashSet<Guid> batchForcedNew)
+        HashSet<Guid> batchForcedNew,
+        Guid? destinationOverrideGuid = null,
+        string destinationOverrideName = null)
     {
         if (content == null)
         {
@@ -403,7 +415,15 @@ public class ContentTransferService : IContentTransferService
         Guid? parentGuid = null;
         string parentPath = null;
 
-        if (directParentSourceGuid.HasValue && batchGuidMap.TryGetValue(directParentSourceGuid.Value, out var batchParentTargetGuid))
+        if (destinationOverrideGuid.HasValue)
+        {
+            // Editor picked an explicit location in the destination-tree picker — takes priority
+            // over both automatic ancestor-matching and batch-sibling resolution. Only ever set for
+            // the top-level item (see PreCheckAsync); descendants never reach this branch.
+            parentGuid = destinationOverrideGuid;
+            parentPath = destinationOverrideName ?? "(selected location)";
+        }
+        else if (directParentSourceGuid.HasValue && batchGuidMap.TryGetValue(directParentSourceGuid.Value, out var batchParentTargetGuid))
         {
             parentGuid = batchParentTargetGuid;
             parentPath = (directParentName ?? "(parent being transferred)") + " (being transferred)";
@@ -515,6 +535,204 @@ public class ContentTransferService : IContentTransferService
         }
 
         return chain; // nearest ancestor first
+    }
+
+    // ── Destination tree (manual "Place Under" picker) ──────────────────────────
+    // Ported from the CMS13 sibling project's destination-tree picker (which itself ported from the
+    // nOCP SaaS content-transfer tool). Root of the browsable tree is the true CMS root (see
+    // GetTreeRootFallback) — deliberately NOT the same node PreCheck's own automatic-placement
+    // fallback uses (GetSiteRootFallback, the Start page), so the tree can show Start itself as a
+    // browsable/selectable node rather than doubling as it.
+    //
+    // Unlike the CMS13 sibling's new-REST-API port, the CMA/CDV children response already carries
+    // each child's name (and GetManagementAsync/GetDeliveryAsync accept a `language` param for the
+    // Accept-Language header), so there's no N+1-per-child name lookup needed here — one call per
+    // container level is enough. The whole tree is still preloaded up front (capped at
+    // MaxDestinationTreeNodes) rather than fetched lazily per expand, since that's what the CMS13
+    // sibling had to move to anyway once lazy loading turned out to feel slow even on a small site.
+    public async Task<DestinationTreeRootResult> GetDestinationTreeRootAsync(string contentId, string targetEnvironmentName)
+    {
+        var settings = _settingsService.Get();
+        var target = ResolveEnvironment(settings, targetEnvironmentName);
+        if (target == null || !target.IsConfigured)
+            return new DestinationTreeRootResult { Success = false, ErrorMessage = $"Target environment '{targetEnvironmentName}' is not configured." };
+
+        var (treeRootGuid, treeRootPath) = GetTreeRootFallback();
+        if (!treeRootGuid.HasValue)
+            return new DestinationTreeRootResult { Success = false, ErrorMessage = "Could not resolve a site root to browse." };
+
+        // Local IContentLoader/IUrlResolver work first — same thread-affinity constraint as
+        // PreCheckAsync (IDatabaseExecutor is not thread-safe across an await).
+        var ancestorsWithUrls = new List<(IContent ancestor, string url)>();
+        var contentRef = ParseContentReference(contentId);
+        if (contentRef != ContentReference.EmptyReference)
+        {
+            try
+            {
+                var content = _contentLoader.Get<IContent>(contentRef, LanguageSelector.AutoDetect(true));
+                foreach (var a in BuildAncestorChain(content.ParentLink))
+                {
+                    string url = null;
+                    try { url = _urlResolver.GetUrl(a.ContentLink); } catch { }
+                    ancestorsWithUrls.Add((a, url));
+                }
+            }
+            catch (Exception ex) { _logger.LogDebug("Destination tree root: could not load content {Ref}: {Error}", contentRef, ex.Message); }
+        }
+
+        // The language every name in this tree resolves in is the CMS user's own current editing
+        // locale, not any particular content's own locale list — a content's locale list isn't a
+        // reliable "site default" signal (confirmed live in the CMS13 sibling: a system/container
+        // node's own locale list produced an arbitrary, non-master language).
+        var locale = EPiServer.Globalization.ContentLanguage.PreferredCulture?.Name
+            ?? System.Globalization.CultureInfo.CurrentUICulture.Name;
+
+        string targetToken;
+        try { targetToken = await _tokenService.GetTokenAsync(target); }
+        catch (Exception ex) { return new DestinationTreeRootResult { Success = false, ErrorMessage = $"Failed to authenticate with target environment: {ex.Message}" }; }
+
+        var rootResp = await _cma.GetManagementAsync(target.BaseUrl, targetToken, treeRootGuid.Value, "resolve destination tree root", locale);
+        if (!rootResp.IsSuccess)
+            return new DestinationTreeRootResult { Success = false, ErrorMessage = $"Site root does not exist on target yet: HTTP {(int)rootResp.Status}" };
+
+        var result = new DestinationTreeRootResult
+        {
+            Success = true,
+            RootKey = treeRootGuid.Value,
+            RootName = ExtractStringField(rootResp.Body, "name") ?? treeRootPath,
+            DefaultLocale = locale
+        };
+
+        var (defaultParentGuid, defaultParentPath) = await ResolveTargetParentAsync(ancestorsWithUrls, target, targetToken);
+        if (defaultParentGuid.HasValue)
+        {
+            // BUG FIX (carried over from the CMS13 sibling): re-resolve the label from the TARGET's
+            // own data rather than using defaultParentPath (the SOURCE ancestor's current name) —
+            // the two can differ when the target's copy was created by an earlier transfer, before a
+            // since-renamed source page. Using the source name here produced a label that didn't
+            // match what the tree itself highlighted for the exact same key, reading as if the
+            // picker had matched the wrong page entirely.
+            var nodeResp = await _cma.GetManagementAsync(target.BaseUrl, targetToken, defaultParentGuid.Value, "resolve destination default-parent name", locale);
+            result.DefaultParentKey = defaultParentGuid;
+            result.DefaultParentName = nodeResp.IsSuccess ? (ExtractStringField(nodeResp.Body, "name") ?? defaultParentPath) : defaultParentPath;
+            result.ExpandPath = await BuildDestinationExpandPathAsync(target, targetToken, defaultParentGuid.Value, treeRootGuid.Value);
+        }
+        else
+        {
+            // No source ancestor exists on target under the same guid — same case PreCheck's own
+            // site-root fallback covers. The predicted location is the root itself.
+            result.DefaultParentKey = treeRootGuid;
+            result.DefaultParentName = result.RootName;
+            result.ExpandPath = new List<Guid> { treeRootGuid.Value };
+        }
+
+        var budget = new TreeBudget { Remaining = MaxDestinationTreeNodes };
+        var children = await BuildDestinationSubtreeAsync(target, targetToken, treeRootGuid.Value, locale, 1, budget);
+        result.Tree = new DestinationTreeNode { Key = treeRootGuid.Value, Name = result.RootName, Children = children };
+        result.Truncated = budget.Remaining <= 0;
+
+        return result;
+    }
+
+    private const int MaxDestinationTreeNodes = 300;
+
+    private sealed class TreeBudget { public int Remaining; }
+
+    // Recursively fetches every descendant of containerGuid (name + further children), fanning out
+    // in parallel at each level via Task.WhenAll for the recursive calls into grandchildren. `budget`
+    // is shared and decremented with Interlocked across the whole walk (concurrent branches
+    // decrement it concurrently) so the total node count across the ENTIRE tree stays bounded, not
+    // just per-level.
+    //
+    // UNVERIFIED against a live CDV instance — see CmaClient.GetChildrenAsync's own note. If the
+    // /children endpoint doesn't behave as expected (wrong shape, or pages only rather than a
+    // "children" resource at all), this is the method to fix; everything else in this feature is
+    // independent of exactly how children get listed.
+    private async Task<List<DestinationTreeNode>> BuildDestinationSubtreeAsync(
+        DxpEnvironmentConfig target, string targetToken, Guid containerGuid, string locale, int depth, TreeBudget budget)
+    {
+        if (depth > 20 || budget.Remaining <= 0) return new List<DestinationTreeNode>();
+
+        var childrenResp = await _cma.GetChildrenAsync(target.BaseUrl, targetToken, containerGuid, "preload destination tree", locale);
+        if (!childrenResp.IsSuccess) return new List<DestinationTreeNode>();
+
+        var nodes = new List<DestinationTreeNode>();
+        foreach (var (key, name) in ExtractChildNodes(childrenResp.Body))
+        {
+            if (Interlocked.Decrement(ref budget.Remaining) < 0) break;
+            nodes.Add(new DestinationTreeNode { Key = key, Name = name ?? key.ToString("D") });
+        }
+        if (nodes.Count == 0) return nodes;
+
+        var childSubtrees = await Task.WhenAll(nodes.Select(n => BuildDestinationSubtreeAsync(target, targetToken, n.Key, locale, depth + 1, budget)));
+        for (var i = 0; i < nodes.Count; i++)
+            nodes[i].Children = childSubtrees[i];
+
+        return nodes;
+    }
+
+    // Parses a CDV children response into (guid, name) pairs. Expected shape: a JSON array of
+    // content objects, each with "contentLink":{"guidValue":"..."} and "name":"..." — the same
+    // shape GetDeliveryAsync/GetManagementAsync already return for a single item elsewhere in this
+    // file. UNVERIFIED live (see BuildDestinationSubtreeAsync) — if the real response nests the
+    // array under a property instead of being a bare array, or the guid lives somewhere else, fix
+    // the parsing here.
+    private static List<(Guid key, string name)> ExtractChildNodes(string json)
+    {
+        var result = new List<(Guid, string)>();
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var items = doc.RootElement.ValueKind == JsonValueKind.Array
+                ? doc.RootElement
+                : doc.RootElement.TryGetProperty("items", out var wrapped) && wrapped.ValueKind == JsonValueKind.Array
+                    ? wrapped
+                    : default;
+            if (items.ValueKind != JsonValueKind.Array) return result;
+
+            foreach (var item in items.EnumerateArray())
+            {
+                if (!item.TryGetProperty("contentLink", out var cl) ||
+                    !cl.TryGetProperty("guidValue", out var gv) ||
+                    !Guid.TryParse(gv.GetString(), out var guid))
+                    continue;
+                var name = item.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+                result.Add((guid, name));
+            }
+        }
+        catch { }
+        return result;
+    }
+
+    // Root-first chain of guids from the tree root down to (and including) targetGuid, by walking
+    // parentLink back from targetGuid on the TARGET side. Lets the client auto-expand every ancestor
+    // of the predicted location in one shot instead of the editor clicking through each.
+    private async Task<List<Guid>> BuildDestinationExpandPathAsync(DxpEnvironmentConfig target, string targetToken, Guid targetGuid, Guid rootGuid)
+    {
+        var chain = new List<Guid>();
+        var current = targetGuid;
+        var seen = new HashSet<Guid>();
+        while (seen.Add(current))
+        {
+            chain.Add(current);
+            if (current == rootGuid) break;
+            var nodeResp = await _cma.GetManagementAsync(target.BaseUrl, targetToken, current, "walk destination ancestor chain");
+            var parentGuid = nodeResp.IsSuccess ? ExtractParentGuid(nodeResp.Body) : null;
+            if (!parentGuid.HasValue) break;
+            current = parentGuid.Value;
+        }
+        chain.Reverse();
+        return chain;
+    }
+
+    private static string ExtractStringField(string json, string field)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        }
+        catch { return null; }
     }
 
     // Looks up a content item GUID by its relative URL via the CDV endpoint. Source and target
@@ -2775,6 +2993,25 @@ public class ContentTransferService : IContentTransferService
             if (ContentReference.IsNullOrEmpty(startRef)) return (null, null);
             var startPage = _contentLoader.Get<IContent>(startRef, LanguageSelector.AutoDetect(true));
             return (startPage.ContentGuid, $"{startPage.Name} (site root)");
+        }
+        catch { return (null, null); }
+    }
+
+    // The destination-tree picker roots itself at the TRUE CMS root, deliberately NOT the same node
+    // GetSiteRootFallback() uses (the Start page) — reasonable as PreCheck's own "nothing else
+    // resolved" fallback PARENT for ordinary content, but wrong as a browsing root: confirmed live
+    // in the CMS13 sibling project, transferring the Start page itself offered "Place Under Start"
+    // as the default, i.e. placing Start under itself. ContentReference.RootPage (id 1) is a system
+    // node EPiServer seeds identically across every environment of the same site, so it
+    // guid-preserves exactly like Start/WasteBasket already do elsewhere in this file.
+    private (Guid? guid, string path) GetTreeRootFallback()
+    {
+        try
+        {
+            var rootRef = ContentReference.RootPage;
+            if (ContentReference.IsNullOrEmpty(rootRef)) return (null, null);
+            var root = _contentLoader.Get<IContent>(rootRef, LanguageSelector.AutoDetect(true));
+            return (root.ContentGuid, root.Name);
         }
         catch { return (null, null); }
     }

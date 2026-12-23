@@ -59,8 +59,22 @@ public class DxpTransferApiController : ControllerBase
             request.ContentId,
             request.TargetEnvironment,
             request.IncludeChildren,
-            request.OverwriteMatchingIds);
+            request.OverwriteMatchingIds,
+            request.DestinationParentId,
+            request.DestinationParentName);
 
+        return Ok(result);
+    }
+
+    [HttpGet("destination-tree/root")]
+    public async Task<IActionResult> DestinationTreeRoot([FromQuery] string contentId, [FromQuery] string targetEnvironment)
+    {
+        if (string.IsNullOrWhiteSpace(contentId) || string.IsNullOrWhiteSpace(targetEnvironment))
+            return BadRequest(new DestinationTreeRootResult { Success = false, ErrorMessage = "contentId and targetEnvironment are required." });
+
+        using var scope = _scopeFactory.CreateScope();
+        var transferService = scope.ServiceProvider.GetRequiredService<IContentTransferService>();
+        var result = await transferService.GetDestinationTreeRootAsync(contentId, targetEnvironment);
         return Ok(result);
     }
 
@@ -142,10 +156,16 @@ public class DxpTransferApiController : ControllerBase
         return plan.Sum(p => 1 + CountNodes(p.Dependencies));
     }
 
+    // BUG FIX (carried over from the CMS13 sibling): a "Page" dependency node is tracked/displayed
+    // only — the engine never actually transfers page references it finds inside a ContentArea (see
+    // ContentTransferService's dependency walk), so it never fires onItemComplete for one. Counting
+    // them here inflated Total past the number of completions that could ever actually happen, so
+    // Completed could never catch up during the real work and the client's row polling (which walks
+    // planRows by completed-count) stalled until the final catch-all marked everything at once.
     private static int CountNodes(List<DependencyNode> nodes)
     {
         if (nodes == null) return 0;
-        return nodes.Sum(n => 1 + CountNodes(n.Children));
+        return nodes.Sum(n => (n.NodeType == "Page" ? 0 : 1) + CountNodes(n.Children));
     }
 
     private string DetectSourceEnvironment()
