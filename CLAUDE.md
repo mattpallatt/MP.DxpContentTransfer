@@ -117,6 +117,10 @@ so the running build can be confirmed from the logs; keep it in sync with the pa
   `MutateJsonStrings`). Imported `using static` so callers read unqualified.
 - `Services/CmaClient` — the only HTTP transport. All CMA/CDV GET/PUT go through it (URL building,
   bearer auth, logging). If you need a new API call, add a method here, don't inline `HttpClient`.
+  **Every API URL must end in `/`.** Some host sites have an SEO trailing-slash redirect that also
+  catches `/api/...`; `HttpClient` follows the 301 but drops the `Authorization` header, so a slashless
+  call silently becomes a 401 (seen live: it emptied the destination tree, and the one inline slashless
+  multipart media PUT would have failed the same way). The token endpoint is unaffected.
 - `Services/EnvironmentTokenService` — OAuth2 client-credentials tokens, cached per BaseUrl+ClientKey
   until expiry minus 30s.
 - `Services/DxpSettingsService` — loads/saves settings to the Optimizely Dynamic Data Store (DDS).
@@ -235,9 +239,12 @@ so the running build can be confirmed from the logs; keep it in sync with the pa
   ancestor match pre-check uses. A manual pick flows `PreCheckRequestModel.DestinationParentId/Name →
   PreCheckAsync` and overrides the parent of the **top-level item only**; subpages and dependencies still
   resolve relative to their own parents within the batch. Transfer has no separate parameter: it follows the
-  pre-check plan. Children are listed via `CmaClient.GetChildrenAsync` (CDV `content/{guid}/children`),
-  which is **not yet verified against a live v3 instance**; check the response shape there first if the tree
-  comes back empty.
+  pre-check plan. Children are listed via `CmaClient.GetChildrenAsync` (CDV `content/{guid}/children/`),
+  verified live: a bare array of full content objects. Root's children include system nodes, so
+  `ExtractChildNodes` keeps only `contentType` containing `Page` and drops `SysRecycleBin` (folders are
+  `["Folder",...]`); it's unit-tested in `DestinationTreeTests`. If the root's children can't be listed,
+  the server logs a Warning with status/URL/body and returns `TreeWarning`, which the gadget shows in place
+  of a bare "(no pages)".
 - **Page-local "For This Page" placement is the deepest rabbit hole — read this before touching block
   parenting.** A page/block's local assets live in a `SysContentAssetFolder` whose GUID is **generated
   per environment** (stored as the owner's `ContentAssetsID`, not derivable, not exposed by the CMA) and

@@ -670,8 +670,24 @@ public partial class ContentTransferService : IContentTransferService
             result.ExpandPath = new List<Guid> { treeRootGuid.Value };
         }
 
+        // Probe the root's children first so a failure is reported (Warning + TreeWarning in the
+        // gadget) instead of silently rendering an empty tree.
+        var probe = await _cma.GetChildrenAsync(target.BaseUrl, targetToken, treeRootGuid.Value, "probe destination tree root", locale);
+        var probeCount = probe.IsSuccess ? ExtractChildNodes(probe.Body).Count : 0;
+        if (probeCount == 0)
+        {
+            var snippet = probe.Body is { Length: > 500 } ? probe.Body[..500] + "…" : probe.Body;
+            _logger.LogWarning("Destination tree: could not list children of root {Root} on {Target}: HTTP {Status} {Url}\n{Body}",
+                treeRootGuid.Value, target.Name, (int)probe.Status, CmaClient.ChildrenUrl(target.BaseUrl, treeRootGuid.Value), snippet);
+            result.TreeWarning = probe.IsSuccess
+                ? $"The target returned no pages under {result.RootName}. Check the logs for the response."
+                : $"Couldn't list pages on the target (HTTP {(int)probe.Status}). Check the logs for details.";
+        }
+
         var budget = new TreeBudget { Remaining = MaxDestinationTreeNodes };
-        var children = await BuildDestinationSubtreeAsync(target, targetToken, treeRootGuid.Value, locale, 1, budget);
+        var children = probeCount == 0
+            ? new List<DestinationTreeNode>()
+            : await BuildDestinationSubtreeAsync(target, targetToken, treeRootGuid.Value, locale, 1, budget);
         result.Tree = new DestinationTreeNode { Key = treeRootGuid.Value, Name = result.RootName, Children = children };
         result.Truncated = budget.Remaining <= 0;
 
@@ -687,11 +703,6 @@ public partial class ContentTransferService : IContentTransferService
     // is shared and decremented with Interlocked across the whole walk (concurrent branches
     // decrement it concurrently) so the total node count across the ENTIRE tree stays bounded, not
     // just per-level.
-    //
-    // UNVERIFIED against a live CDV instance — see CmaClient.GetChildrenAsync's own note. If the
-    // /children endpoint doesn't behave as expected (wrong shape, or pages only rather than a
-    // "children" resource at all), this is the method to fix; everything else in this feature is
-    // independent of exactly how children get listed.
     private async Task<List<DestinationTreeNode>> BuildDestinationSubtreeAsync(
         DxpEnvironmentConfig target, string targetToken, Guid containerGuid, string locale, int depth, TreeBudget budget)
     {
@@ -715,13 +726,20 @@ public partial class ContentTransferService : IContentTransferService
         return nodes;
     }
 
-    // Parses a CDV children response into (guid, name) pairs. Expected shape: a JSON array of
-    // content objects, each with "contentLink":{"guidValue":"..."} and "name":"..." — the same
-    // shape GetDeliveryAsync/GetManagementAsync already return for a single item elsewhere in this
-    // file. UNVERIFIED live (see BuildDestinationSubtreeAsync) — if the real response nests the
-    // array under a property instead of being a bare array, or the guid lives somewhere else, fix
-    // the parsing here.
-    private static List<(Guid key, string name)> ExtractChildNodes(string json)
+    // Parses a CDV children response into (guid, name) pairs for the "Place Under" picker. Verified
+    // live: a bare JSON array of content objects with "contentLink":{"guidValue"}, "name" and
+    // "contentType" (e.g. ["Page","StartPage"]). Root's children also include system nodes, so keep
+    // only pages and drop the Recycle Bin (which is typed ["Page","SysRecycleBin"]); folders such as
+    // "For All Sites" and "Content Assets" are ["Folder",...] and fall out on the Page check.
+    private static bool IsSelectablePage(JsonElement item)
+    {
+        if (!item.TryGetProperty("contentType", out var ct) || ct.ValueKind != JsonValueKind.Array) return false;
+        var types = ct.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()).ToList();
+        return types.Contains("Page", StringComparer.OrdinalIgnoreCase)
+            && !types.Contains("SysRecycleBin", StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static List<(Guid key, string name)> ExtractChildNodes(string json)
     {
         var result = new List<(Guid, string)>();
         try
@@ -740,6 +758,7 @@ public partial class ContentTransferService : IContentTransferService
                     !cl.TryGetProperty("guidValue", out var gv) ||
                     !Guid.TryParse(gv.GetString(), out var guid))
                     continue;
+                if (!IsSelectablePage(item)) continue;
                 var name = item.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
                 result.Add((guid, name));
             }
@@ -2363,7 +2382,7 @@ public partial class ContentTransferService : IContentTransferService
 
         // Multipart PUT: "content" part = minimal JSON, "file" part = binary.
         // Field name "file" confirmed working against EPiServer.ContentManagementApi v3.12.7.
-        var url = $"{target.BaseUrl.TrimEnd('/')}/api/episerver/v3.0/contentmanagement/{guid}";
+        var url = CmaClient.ManagementUrl(target.BaseUrl, guid);
         var activeJson = cleanJson;
 
         for (var attempt = 0; attempt < MaxWriteAttempts; attempt++)

@@ -41,4 +41,8 @@ public class DestinationTreeRootResult
     // MaxDestinationTreeNodes; Truncated is set when the cap was hit.
     public DestinationTreeNode Tree { get; set; }
     public bool Truncated { get; set; }
+
+    // Set when the root's children couldn't be listed (HTTP failure or an unparseable/empty body),
+    // so the gadget can say why instead of a bare "(no pages)".
+    public string TreeWarning { get; set; }
 }

@@ -583,6 +583,13 @@ var dxpTransfer = (function () {
                     note.textContent = 'Large site — showing a partial tree. Automatic placement still works normally.';
                     document.getElementById('dxp-destination-tree-body').appendChild(note);
                 }
+                if (data.treeWarning) {
+                    var warn = document.createElement('div');
+                    warn.className = 'plan-notes';
+                    warn.style.padding = '4px 6px';
+                    warn.textContent = data.treeWarning + ' Automatic placement still works.';
+                    document.getElementById('dxp-destination-tree-body').appendChild(warn);
+                }
             })
             .catch(function () {
                 if (seq !== destinationLoadSeq) return;
