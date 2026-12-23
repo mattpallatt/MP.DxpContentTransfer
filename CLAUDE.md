@@ -23,6 +23,20 @@ dotnet build --no-restore
 build has 0 errors / 0 `CS` warnings; the ~20 `NU19xx` warnings are pre-existing CVE advisories
 on transitive EPiServer dependencies (Newtonsoft.Json, ImageSharp, etc.) — not our code.
 
+**`net10.0` only is deliberate** (from 1.1.0). It was briefly `net8.0` (0.9.1 to 1.0.0); the move back
+means .NET 8 host sites can't install 1.1+ and must stay on 1.0.0. Don't multi-target or drop back to
+`net8.0` without asking.
+
+To build the NuGet package (output to `nupkg/`, which is gitignored):
+
+```bash
+dotnet pack DxpContentTransfer.csproj -c Release --source https://api.nuget.org/v3/index.json --source https://nuget.optimizely.com/feed/packages.svc/ -o ./nupkg
+```
+
+The package carries `lib/net10.0/DxpContentTransfer.dll` (Razor views compiled in), `module.config` as a
+contentFile, and `README.md`. Bump `<Version>` and `BuildMarker` together; a feed rejects a version it
+already has.
+
 There is a unit-test project at `tests/DxpContentTransfer.Tests` (xUnit) covering the **pure**
 helpers — the JSON/XHTML surgery where regressions hide (id/guid remapping, property stripping,
 inline-image/fragment parsing). Those helpers are `internal static` and reached via
@@ -61,7 +75,8 @@ so the running build can be confirmed from the logs; keep it in sync with the pa
   a self-contained page with inline CSS + a ~550-line JS IIFE that drives the pre-check/transfer/
   polling UI).
 - `Controllers/DxpTransferApiController` — JSON API: `pre-check`, `transfer` (fire-and-forget
-  `Task.Run`, returns a jobId), `progress/{jobId}`, `result/{jobId}`. Job state is an in-memory
+  `Task.Run`, returns a jobId), `progress/{jobId}`, `result/{jobId}`, and `destination-tree/root`
+  (the "Place Under" picker; see below). Job state is an in-memory
   `ConcurrentDictionary` — **it does not survive an app-pool recycle**; that's a known tradeoff.
 - `Controllers/DxpSettingsController` + `Views/DxpSettings` — admin page for per-environment
   credentials (admin roles only). Also exposes `Admin/TestConnection` (AJAX), backed by
@@ -180,6 +195,19 @@ so the running build can be confirmed from the logs; keep it in sync with the pa
     ticks = "Transfer all languages" = `selectedLanguages` null/empty = every branch. Ticked locale codes
     flow `TransferRequestModel.SelectedLanguages → TransferAsync → LanguagePlan.Includes`. The master
     language **always** transfers (it's the prerequisite for any branch); selection narrows the *extras*.
+- **"Place Under" destination picker** (`GetDestinationTreeRootAsync`, `Models/DestinationTreeModels`).
+  The gadget loads the target's page tree in **one** request when it opens and again whenever `dxp-target`
+  changes; expand/collapse and picking are then purely client-side. The tree is rooted at
+  `ContentReference.RootPage`, **not** the Start page (`GetTreeRootFallback`, deliberately separate from
+  `GetSiteRootFallback`): rooting at Start offered "Place Under Start" when transferring Start itself. The
+  root page's GUID is the same on every environment of a site, so it resolves on the target. Preloading is
+  capped at `MaxDestinationTreeNodes` (300). The automatic prediction is the same `ResolveTargetParentAsync`
+  ancestor match pre-check uses. A manual pick flows `PreCheckRequestModel.DestinationParentId/Name →
+  PreCheckAsync` and overrides the parent of the **top-level item only**; subpages and dependencies still
+  resolve relative to their own parents within the batch. Transfer has no separate parameter: it follows the
+  pre-check plan. Children are listed via `CmaClient.GetChildrenAsync` (CDV `content/{guid}/children`),
+  which is **not yet verified against a live v3 instance**; check the response shape there first if the tree
+  comes back empty.
 - **Page-local "For This Page" placement is the deepest rabbit hole — read this before touching block
   parenting.** A page/block's local assets live in a `SysContentAssetFolder` whose GUID is **generated
   per environment** (stored as the owner's `ContentAssetsID`, not derivable, not exposed by the CMA) and

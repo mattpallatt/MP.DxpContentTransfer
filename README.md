@@ -13,6 +13,7 @@ DXP Content Transfer is a specialized tool for Optimizely CMS 12 that removes th
 *   **Zero-Orphan Logic:** The tool intelligently resolves dependencies. When you move a page, it automatically finds and moves the specific blocks and images used on that page.
 *   **Smart Link Correction:** Links within rich text and images are automatically updated to work correctly on the target environment, handling the different internal IDs seamlessly.
 *   **Hierarchy Awareness:** Maintain your site structure. If a parent page doesn't exist on the target, the tool helps you find the right place for it or places it safely under the site root.
+*   **Choose Where It Lands:** The **Place Under** picker shows where the content will go on the target, and lets you browse the target's page tree to put it somewhere else.
 *   **Automated Placeholders:** If a page references something that hasn't been transferred yet, the tool handles it gracefully by applying the link later or using a placeholder so the transfer doesn't fail.
 
 ---
@@ -20,16 +21,17 @@ DXP Content Transfer is a specialized tool for Optimizely CMS 12 that removes th
 ## Simple Workflow
 
 1.  **Select Target:** Choose your destination environment (e.g., Preproduction) and decide if you want the content to arrive as a **Published** version or a **Draft**.
-2.  **Plan:** Click **Check Transfer Plan**. The tool crawls your content tree and displays an expandable list of everything it needs to move.
-3.  **Transfer:** Review the badges (`block`, `image`, `inline`, etc.). Once satisfied, click **Confirm & Transfer**.
-4.  **Verify:** Watch the real-time progress. Once complete, use the hierarchical result view to click directly through to the new content on the target environment.
+2.  **Choose Location (optional):** **Place Under** shows the automatic location on the target. To override it, pick a different page from the target's tree; **Reset to Automatic Location** undoes this. Only the page you are transferring moves; its subpages keep their structure beneath it.
+3.  **Plan:** Click **Check Transfer Plan**. The tool crawls your content tree and displays an expandable list of everything it needs to move.
+4.  **Transfer:** Review the badges (`block`, `image`, `inline`, etc.). Once satisfied, click **Confirm & Transfer**.
+5.  **Verify:** Watch the real-time progress. Once complete, use the hierarchical result view to click directly through to the new content on the target environment.
 
 ---
 
 ## Technical Requirements & Installation
 
 ### Requirements
-*   **Optimizely CMS 12** (.NET 8+)
+*   **Optimizely CMS 12** on **.NET 10**. Version 1.1 and later target .NET 10 only; sites on .NET 8 should stay on version 1.0.
 *   **Content Management API** and **Content Delivery API** must be enabled on both source and target environments.
 *   An **OpenID Connect client** (`client_credentials`) on each source and target environment, allowed both the `epi_content_management` and `epi_content_delivery` scopes.
 
@@ -59,6 +61,10 @@ Each target has these fields:
 | Client Secret | The OAuth2 `client_secret` for that environment |
 
 Use **Test connection** to check each environment before saving. Saved secrets are never shown again; leave the field blank to keep the saved one. If you change a client key, enter its secret again.
+
+### Upgrading to 1.1
+1.  Move the host site to .NET 10 first. Version 1.1 will not install on a .NET 8 site.
+2.  No settings changes are needed. The **Place Under** picker reads the target's page tree over the Content Delivery API, using the `epi_content_delivery` scope that 1.0 already requires.
 
 ### Upgrading to 1.0
 1.  Allow the `epi_content_delivery` scope, as well as `epi_content_management`, on the OpenID Connect client of every source and target environment. Without it, the environment may refuse to issue a token and transfers will fail.

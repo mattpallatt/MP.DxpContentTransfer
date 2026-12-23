@@ -364,3 +364,6 @@ FodyWeavers.xsd
 # macOS / editor noise
 .DS_Store
 .vscode/
+
+# Local NuGet package output
+nupkg/

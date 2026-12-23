@@ -47,7 +47,7 @@ public partial class ContentTransferService : IContentTransferService
 
     // Bumped whenever behaviour changes, and logged at the start of every pre-check/transfer so the
     // running build can be confirmed from the logs. Keep in sync with the package version.
-    private const string BuildMarker = "1.0.0";
+    private const string BuildMarker = "1.1.0";
 
     public ContentTransferService(
         IDxpSettingsService settingsService,
